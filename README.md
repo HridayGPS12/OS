@@ -10,7 +10,7 @@ Requirements: Node.js 22.13+ (Node 24 recommended) and pnpm 11. No external data
 
 1. Copy `.env.example` to `.env.local`. For local development, leave `DATABASE_URL` blank to use SQLite.
 2. Configure one or both server-side providers. Gemini keys are created in [Google AI Studio](https://aistudio.google.com/apikey). OpenRouter uses `OPENROUTER_API_KEY` and defaults to its `openrouter/free` model router. Without a provider key, the app still runs and AI actions stay unavailable.
-3. Configure email verification for a public deployment: create a [Resend](https://resend.com/) API key, verify your sender domain, set `RESEND_API_KEY`, `EMAIL_FROM`, and the public HTTPS `APP_URL`. In local development, leaving the Resend key empty shows a local-only verification link in the signup screen.
+3. Configure email verification for a public deployment. Recommended: verify a sender domain in [Resend](https://resend.com/), then set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`, and the public HTTPS `APP_URL`. For a small pilot without a domain, use a dedicated Gmail sender with SMTP: enable 2-Step Verification, create a Google App Password, and set `EMAIL_PROVIDER=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` to that Gmail address. Keep the app password server-side. Gmail SMTP is a temporary pilot option with provider limits; use a verified Resend domain for a larger student launch. In local development, leaving email credentials blank shows a local-only verification link in the signup screen.
 4. Set `ADMIN_EMAILS` to a comma-separated allowlist of administrator email addresses. Verify those accounts normally before the admin limit controls are available.
 5. Run `pnpm install`, then `pnpm dev`.
 6. Open `http://localhost:3000` and create a student account.
@@ -86,3 +86,4 @@ For local use, run `pnpm build`, then `pnpm start`; leave `DATABASE_URL` empty t
 - Gemini-generated educational content can be inaccurate; review answers before relying on them.
 - Do not upload sensitive personal or school data unless you are comfortable with the configured provider’s current data handling terms.
 - This starter is intended for local evaluation. Before serving younger students or deploying publicly, add the appropriate privacy review, regional consent requirements, robust abuse protection, and managed production infrastructure.
+

@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
       if (!await consumeAuthRateLimit(request, "signup", Number(process.env.MAX_SIGNUPS_PER_HOUR_PER_IP || 50), 60 * 60 * 1000)) {
         return NextResponse.json({ error: "Too many account requests from this network. Please try again later." }, { status: 429 });
       }
-      if (!emailDeliveryReady()) return NextResponse.json({ error: "Email verification isn’t configured. Set RESEND_API_KEY, EMAIL_FROM and APP_URL on the server first." }, { status: 503 });
+      if (!emailDeliveryReady()) return NextResponse.json({ error: "Email verification isn’t configured. Set Resend (RESEND_API_KEY) or SMTP (SMTP_HOST, SMTP_USER and SMTP_PASS), plus EMAIL_FROM and APP_URL, on the server." }, { status: 503 });
       const safeName = String(name ?? "").trim().slice(0, 60);
       if (safeName.length < 2) return NextResponse.json({ error: "Add your name to create an account." }, { status: 400 });
       const database = db();
@@ -69,3 +69,4 @@ export async function DELETE() {
   await endSession();
   return NextResponse.json({ ok: true });
 }
+
