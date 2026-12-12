@@ -2,20 +2,20 @@
 
 One platform. Every student’s academic life.
 
-Student OS is a responsive Next.js PWA starter with email-verified accounts, private task lists, a focus timer, flashcards, a personal library, data export/deletion, and a provider-selectable AI study workspace. In the AI workspace, students can attach a photo or PDF to generate questions, make revision notes, or ask for a step-by-step explanation. A backend route validates the upload and sends it to the selected configured provider; the browser never receives an API key.
+Student OS is a responsive Next.js PWA with email-verified accounts, private task lists, a focus timer, flashcards, a personal library, data export/deletion, and a provider-selectable AI study workspace. In the AI workspace, students can attach a photo or PDF to generate questions, make revision notes, or ask for a step-by-step explanation. A backend route validates the upload and sends it to the selected configured provider; the browser never receives an API key. Local development uses SQLite; production can use Supabase Postgres with database-level row security.
 
 ## Run locally
 
 Requirements: Node.js 22.13+ (Node 24 recommended) and pnpm 11. No external database is required for local development.
 
-1. Copy `.env.example` to `.env.local`.
+1. Copy `.env.example` to `.env.local`. For local development, leave `DATABASE_URL` blank to use SQLite.
 2. Configure one or both server-side providers. Gemini keys are created in [Google AI Studio](https://aistudio.google.com/apikey). OpenRouter uses `OPENROUTER_API_KEY` and defaults to its `openrouter/free` model router. Without a provider key, the app still runs and AI actions stay unavailable.
 3. Configure email verification for a public deployment: create a [Resend](https://resend.com/) API key, verify your sender domain, set `RESEND_API_KEY`, `EMAIL_FROM`, and the public HTTPS `APP_URL`. In local development, leaving the Resend key empty shows a local-only verification link in the signup screen.
 4. Set `ADMIN_EMAILS` to a comma-separated allowlist of administrator email addresses. Verify those accounts normally before the admin limit controls are available.
 5. Run `pnpm install`, then `pnpm dev`.
 6. Open `http://localhost:3000` and create a student account.
 
-The local backend stores account data in `data/student-os.sqlite`. Passwords use Node’s scrypt password hashing; session tokens and one-time verification tokens are stored as hashes. Sessions are HTTP-only, same-site cookies. A new account receives no session and cannot use AI until its 24-hour verification link is redeemed. Tasks, AI usage and saved notes are scoped to the signed-in user. The database file is ignored by Git.
+Locally, the backend stores account data in `data/student-os.sqlite`; in production, it uses the Supabase Postgres transaction pooler configured by `DATABASE_URL`. Passwords use Node’s scrypt password hashing; session tokens and one-time verification tokens are stored as hashes. Sessions are HTTP-only, same-site cookies. A new account receives no session and cannot use AI until its 24-hour verification link is redeemed. Postgres student queries run with RLS as the authenticated user. The local database file is ignored by Git.
 
 ## Image and PDF study flow
 
@@ -35,7 +35,7 @@ Implemented in this local starter:
 
 - Responsive desktop/mobile workspace, dark and light themes, sidebar and mobile navigation.
 - Installable PWA manifest, app icon, and a small service worker cache for the app shell. API/AI routes are never cached.
-- Local account registration/sign-in, hashed one-time email verification, scrypt password hashes, user-owned SQLite records, sign-out, data export, and account deletion.
+- Local account registration/sign-in, hashed one-time email verification, scrypt password hashes, sign-out, data export, and account deletion. SQLite is used locally; Supabase Postgres is supported for production.
 - Create, complete and delete dated priority tasks. Planner and task list share the same saved data.
 - Pomodoro-style focus and break timer, with focus history kept on the current device.
 - Manual flashcards with a simple expanding review interval, kept on the current device.
@@ -43,13 +43,13 @@ Implemented in this local starter:
 - Daily/monthly per-account allowances, administrator overrides, per-provider and global daily request caps, token logging, and emergency disable setting.
 - Save and delete AI notes in the private library.
 
-This is a real, runnable starting release, not the full scope in the master brief. The following are not wired up yet: Supabase Auth/PostgreSQL/Storage, RLS-backed production deployment, OCR/PyMuPDF background ingestion, embeddings/vector search across previously uploaded documents, multiple-document Ask My Notes, aggregate AI cost/provider health dashboard, exam attempt grading, chapter-level syllabus progress, cross-device flashcards/focus history, push reminders, and student groups/moderation. Some navigation entries identify those modules and explain the current status rather than inventing data or claiming they are active. The supplied Supabase migration is a production data model reference; the local SQLite app does not connect to it.
+This is a real, runnable release, not the full scope in the master brief. The production runtime uses Supabase Postgres and RLS for accounts, tasks, saved notes, AI usage, and account-specific limits. Supabase Auth and Storage are not used. OCR/PyMuPDF background ingestion, embeddings/vector search across previously uploaded documents, multiple-document Ask My Notes, aggregate AI cost/provider health dashboard, exam attempt grading, chapter-level syllabus progress, cross-device flashcards/focus history, push reminders, and student groups/moderation are not active. Some navigation entries identify those modules and explain the current status rather than inventing data or claiming they are active.
 
 ## Configuration
 
 Environment variables are read only by the server. `MAX_DAILY_AI_REQUESTS` (default 20), `MAX_MONTHLY_AI_REQUESTS` (default 400), `MAX_DAILY_GEMINI_REQUESTS` (default 100), `MAX_DAILY_OPENROUTER_REQUESTS` (default 45), `MAX_GLOBAL_DAILY_AI_REQUESTS` (default 500), and `AI_DISABLED` can be configured in `.env.local`. Provider caps should be set below the current upstream limits for the exact account, model and project. Request allowances reset on UTC calendar boundaries. Failed provider attempts count against the allowance so concurrent requests cannot bypass the cap.
 
-For many students or multiple application instances, deploy with HTTPS, PostgreSQL/Supabase and RLS, a shared Redis rate limiter, private object storage, managed secrets, verified email sender, and provider-side spend alerts. The present route handlers use one local SQLite file: that is suitable for local development or a carefully operated single persistent server, but it is not a horizontally scalable multi-instance database. Migrate the data/repository layer before using serverless or multiple app replicas. Configure provider keys as server-only secrets. A shared request cap is not a cost budget.
+For a Vercel deployment, configure Supabase Postgres' transaction-pooler URI as `DATABASE_URL`, apply both migrations in order, and keep all provider and mail keys in server-only Vercel environment variables. The app uses the shared Postgres database for multi-instance data and request limits, with per-user RLS for student records. A shared request cap is not a dollar-denominated cost budget; also set provider-side spend and rate controls.
 
 ## Routes
 
@@ -71,7 +71,7 @@ Run `pnpm build`, `pnpm lint`, and `pnpm test`. The API suite starts the built N
 
 ## Database and future Supabase setup
 
-`supabase/migrations/0001_student_os.sql` defines a PostgreSQL/Supabase schema covering profiles, learning plans, documents/chunks, AI conversations, quizzes, flashcards, usage, notifications, community records and row-level policies. Apply it with the Supabase CLI only when the project has Supabase credentials and the application is being migrated to its production repositories. The migration does not configure Supabase Auth providers or storage buckets for you.
+Apply `supabase/migrations/0001_student_os.sql` and `supabase/migrations/0002_runtime_auth.sql` in that order in the Supabase SQL Editor before deploying. The second migration creates the production tables for the current app and enables owner-only RLS. The connection string must come from Supabase's transaction pooler and be stored as the server-only `DATABASE_URL` in Vercel. Setup steps are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). The app keeps its own verified account flow; it does not use Supabase Auth or Storage.
 
 ## PWA and offline behaviour
 
@@ -79,7 +79,7 @@ Install through the browser’s install control (or **Add to Home Screen** on su
 
 ## Local deployment
 
-For a local or single-machine deployment, run `pnpm build`, then `pnpm start` on a Node host with a persistent disk, HTTPS, and the server-only `.env.local` values. The local SQLite database must live on that persistent disk. This starter is not ready for a public serverless deployment: Vercel/serverless instances have ephemeral storage and the local auth/database route has not been migrated to Supabase. The Supabase migration is a schema reference, not a finished database adapter. Complete that adapter and configure private storage before a public multi-instance launch.
+For local use, run `pnpm build`, then `pnpm start`; leave `DATABASE_URL` empty to use SQLite. For Vercel, configure Supabase Postgres as described in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). Do not deploy this app to a static host such as GitHub Pages: sign-up, sessions, AI, tasks, and library routes require a running Node server.
 
 ## Operational notes
 

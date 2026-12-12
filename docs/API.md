@@ -6,7 +6,7 @@ All API routes live under `/api`. Authenticated routes read the HTTP-only `stude
 
 ### `POST /api/auth`
 
-Create an account with `{ "action": "signup", "name": "…", "email": "…", "password": "…" }`, or sign in with `{ "action": "login", "email": "…", "password": "…" }`. Passwords must be at least 8 characters. Signup returns `{ "verificationRequired": true, "email", "message" }` and does not set a session cookie. In local development without a Resend key, the response includes a local-only `developmentUrl`. Production signup requires `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_URL` on the server. After email verification, login sets an HTTP-only session cookie. An unverified login returns `403` with code `EMAIL_NOT_VERIFIED`.
+Create an account with `{ "action": "signup", "name": "…", "email": "…", "password": "…" }`, or sign in with `{ "action": "login", "email": "…", "password": "…" }`. Passwords must be at least 8 characters. Signup returns `{ "verificationRequired": true, "email", "message" }` and does not set a session cookie. In local development without a Resend key, the response includes a local-only `developmentUrl`. Production signup requires `RESEND_API_KEY`, an `EMAIL_FROM` sender on a verified Resend domain, and the public HTTPS `APP_URL` on the server. After email verification, login sets an HTTP-only session cookie. An unverified login returns `403` with code `EMAIL_NOT_VERIFIED`.
 
 Signup, login and verification resends are throttled by hashed client-IP windows. Production reverse proxies must strip user-supplied forwarding headers and set trusted client IP headers. Tune environment limits for shared school networks.
 
@@ -55,7 +55,7 @@ Send `multipart/form-data` with:
 - `prompt`: optional student request, up to 12,000 characters.
 - `file`: optional single PDF/JPG/PNG/WEBP/GIF, up to 15 MB. MIME type and basic file signature are checked.
 
-The request requires at least a prompt or file. A server-side key for the explicitly selected provider is required. On success the response is `{ "answer", "provider", "remaining", "limit", "monthlyRemaining", "monthlyLimit", "model" }`. The file is sent to that provider for this request and is not persisted by this local starter. OpenRouter PDF requests explicitly select its Cloudflare AI file parser. Output notes can be saved through `/api/library`.
+The request requires at least a prompt or file. A server-side key for the explicitly selected provider is required. On success the response is `{ "answer", "provider", "remaining", "limit", "monthlyRemaining", "monthlyLimit", "model" }`. The file is sent to that provider for this request and is not persisted. OpenRouter PDF requests explicitly select its Cloudflare AI file parser. Output notes can be saved through `/api/library`.
 
 ### `GET /api/ai`
 
@@ -91,4 +91,4 @@ Downloads a JSON export containing the current user's profile, tasks, saved note
 
 ### `DELETE /api/export`
 
-Deletes the current user's local account and all rows that reference that user. The request requires an authenticated session.
+Deletes the current user's account and all rows that reference that user. The request requires an authenticated session.

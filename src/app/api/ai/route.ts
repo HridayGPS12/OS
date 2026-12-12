@@ -18,7 +18,7 @@ const tasks: Record<string, string> = {
 export async function GET() {
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: "Sign in to view AI options." }, { status: 401 });
-  return NextResponse.json({ providers: configuredProviders(), quota: quotaSnapshot(user.id) });
+  return NextResponse.json({ providers: configuredProviders(), quota: await quotaSnapshot(user.id) });
 }
 
 export async function POST(request: NextRequest) {
@@ -54,14 +54,14 @@ export async function POST(request: NextRequest) {
     }
     if (!prompt && !file) return NextResponse.json({ error: "Add a question or upload a study file first." }, { status: 400 });
 
-    const reserved = reserveAIRequest({ userId: user.id, feature, provider, model: selectedProvider.model });
+    const reserved = await reserveAIRequest({ userId: user.id, feature, provider, model: selectedProvider.model });
     if (!reserved.ok) return NextResponse.json({ error: reserved.error }, { status: reserved.status });
     reservationId = reserved.requestId;
     let result;
     try {
       result = await generateWithProvider(provider, basePrompt, prompt, file);
     } catch (error) {
-      db().prepare("UPDATE ai_usage SET status='failed' WHERE id=?").run(reservationId);
+      await db().query("UPDATE ai_usage SET status='failed' WHERE id=? AND user_id=?", [reservationId, user.id]);
       const message = error instanceof Error ? error.message : "";
       if (message === "PROVIDER_NOT_CONFIGURED") return NextResponse.json({ error: "This provider is not configured on the server." }, { status: 503 });
       if (message === "PROVIDER_BUSY") return NextResponse.json({ error: "The selected provider is busy. Try again shortly or choose another configured provider." }, { status: 502 });
@@ -69,12 +69,12 @@ export async function POST(request: NextRequest) {
       const aborted = error instanceof Error && error.name === "AbortError";
       return NextResponse.json({ error: aborted ? "This request took too long. Try a smaller file or another provider." : "The selected AI provider could not complete this request. Check its server key, model and availability." }, { status: aborted ? 504 : 502 });
     }
-    db().prepare("UPDATE ai_usage SET input_tokens=?,output_tokens=?,model=?,status='complete' WHERE id=?")
-      .run(result.inputTokens, result.outputTokens, result.model, reservationId);
-    const quota = quotaSnapshot(user.id);
+    await db().query("UPDATE ai_usage SET input_tokens=?,output_tokens=?,model=?,status='complete' WHERE id=? AND user_id=?",
+      [result.inputTokens, result.outputTokens, result.model, reservationId, user.id]);
+    const quota = await quotaSnapshot(user.id);
     return NextResponse.json({ answer: result.answer, provider, model: result.model, remaining: quota.dailyRemaining, limit: quota.dailyLimit, monthlyRemaining: quota.monthlyRemaining, monthlyLimit: quota.monthlyLimit });
   } catch (error) {
-    if (reservationId) db().prepare("UPDATE ai_usage SET status='failed' WHERE id=?").run(reservationId);
+    if (reservationId) await db().query("UPDATE ai_usage SET status='failed' WHERE id=? AND user_id=?", [reservationId, user.id]);
     const aborted = error instanceof Error && error.name === "AbortError";
     return NextResponse.json({ error: aborted ? "This request took too long. Try a smaller file." : "We couldn’t process that request. Check the file and try again." }, { status: aborted ? 504 : 500 });
   }

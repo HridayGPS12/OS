@@ -25,8 +25,7 @@ export async function verifyPassword(password: string, stored: string) {
 export async function createSession(userId: string) {
   const token = randomBytes(32).toString("base64url");
   const expires = Date.now() + SESSION_MS;
-  db().prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)")
-    .run(hashSessionValue(token), userId, expires);
+  await db().query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)", [hashSessionValue(token), userId, expires]);
   const jar = await cookies();
   jar.set(COOKIE, token, {
     httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production",
@@ -38,15 +37,15 @@ export async function currentUser() {
   const jar = await cookies();
   const token = jar.get(COOKIE)?.value;
   if (!token) return null;
-  return db().prepare(`SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id=s.user_id
-    WHERE s.token_hash=? AND s.expires_at>? AND u.email_verified_at IS NOT NULL`).get(hashSessionValue(token), Date.now()) as
-    { id: string; name: string; email: string } | undefined ?? null;
+  const result = await db().query<{ id: string; name: string; email: string }>(`SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id=s.user_id
+    WHERE s.token_hash=? AND s.expires_at>? AND u.email_verified_at IS NOT NULL`, [hashSessionValue(token), Date.now()]);
+  return result.rows[0] ?? null;
 }
 
 export async function endSession() {
   const jar = await cookies();
   const token = jar.get(COOKIE)?.value;
-  if (token) db().prepare("DELETE FROM sessions WHERE token_hash=?").run(hashSessionValue(token));
+  if (token) await db().query("DELETE FROM sessions WHERE token_hash=?", [hashSessionValue(token)]);
   jar.delete(COOKIE);
 }
 

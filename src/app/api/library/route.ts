@@ -5,7 +5,8 @@ import { db } from "@/lib/db";
 export async function GET() {
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
-  return NextResponse.json({ items: db().prepare("SELECT id,title,kind,content,created_at as createdAt FROM library_items WHERE user_id=? ORDER BY created_at DESC").all(user.id) });
+  const items = await db(user.id).query("SELECT id,title,kind,content,created_at as createdAt FROM library_items WHERE user_id=? ORDER BY created_at DESC", [user.id]);
+  return NextResponse.json({ items: items.rows });
 }
 
 export async function POST(request: NextRequest) {
@@ -17,7 +18,7 @@ export async function POST(request: NextRequest) {
   const safeContent = String(content || "").slice(0, 50000);
   if (!safeContent) return NextResponse.json({ error: "There’s no study material to save yet." }, { status: 400 });
   const id = newId();
-  db().prepare("INSERT INTO library_items(id,user_id,title,kind,content) VALUES(?,?,?,?,?)").run(id, user.id, safeTitle, safeKind, safeContent);
+  await db(user.id).query("INSERT INTO library_items(id,user_id,title,kind,content) VALUES(?,?,?,?,?)", [id, user.id, safeTitle, safeKind, safeContent]);
   return NextResponse.json({ id }, { status: 201 });
 }
 
@@ -25,6 +26,6 @@ export async function DELETE(request: NextRequest) {
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
   const id = new URL(request.url).searchParams.get("id");
-  const result = db().prepare("DELETE FROM library_items WHERE id=? AND user_id=?").run(id, user.id);
-  return NextResponse.json({ ok: Boolean(result.changes) });
+  const result = await db(user.id).query("DELETE FROM library_items WHERE id=? AND user_id=?", [id, user.id]);
+  return NextResponse.json({ ok: Boolean(result.rowCount) });
 }

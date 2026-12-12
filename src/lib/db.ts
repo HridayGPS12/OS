@@ -1,15 +1,35 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
+import postgres, { type Sql, type TransactionSql } from "postgres";
 import path from "node:path";
 
 declare global {
   var studentDb: DatabaseSync | undefined;
   var studentDbSchemaVersion: number | undefined;
+  var studentPostgres: Sql | undefined;
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+const POSTGRES_TABLES: Record<string, string> = {
+  users: "os_users",
+  sessions: "os_sessions",
+  tasks: "os_tasks",
+  ai_usage: "os_ai_usage",
+  library_items: "os_library_items",
+  email_verification_tokens: "os_email_verification_tokens",
+  user_ai_limits: "os_user_ai_limits",
+  auth_rate_limits: "os_auth_rate_limits",
+};
 
-export function db() {
+export type DbResult<T = Record<string, unknown>> = { rows: T[]; rowCount: number };
+export type DbSession = {
+  query<T = Record<string, unknown>>(text: string, values?: unknown[]): Promise<DbResult<T>>;
+};
+export type Db = DbSession & {
+  transaction<T>(callback: (transaction: DbSession) => Promise<T>, immediate?: boolean): Promise<T>;
+};
+
+function sqliteDatabase() {
   if (!globalThis.studentDb) {
     const databasePath = process.env.STUDENT_DB_PATH
       ? path.resolve(process.env.STUDENT_DB_PATH)
@@ -20,8 +40,6 @@ export function db() {
   }
 
   const database = globalThis.studentDb;
-  // Next.js dev hot reload preserves globalThis.studentDb. Keep a separate schema
-  // marker so newly loaded code can migrate that already-open connection once.
   if (globalThis.studentDbSchemaVersion !== SCHEMA_VERSION) {
     database.exec(`
       CREATE TABLE IF NOT EXISTS users (
@@ -71,7 +89,6 @@ export function db() {
         window_started INTEGER NOT NULL, PRIMARY KEY(identifier_hash, action)
       );
     `);
-    // Upgrade SQLite files created by earlier local releases without losing accounts.
     const userColumns = database.prepare("PRAGMA table_info(users)").all() as { name: string }[];
     if (!userColumns.some((column) => column.name === "email_verified_at")) {
       database.exec("ALTER TABLE users ADD COLUMN email_verified_at TEXT;");
@@ -86,4 +103,107 @@ export function db() {
     globalThis.studentDbSchemaVersion = SCHEMA_VERSION;
   }
   return database;
+}
+
+function postgresDatabase() {
+  if (globalThis.studentPostgres) return globalThis.studentPostgres;
+  const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  if (!connectionString) {
+    if (process.env.NODE_ENV === "production") throw new Error("Set DATABASE_URL to the Supabase transaction-pooler connection string.");
+    throw new Error("PostgreSQL is not configured.");
+  }
+  globalThis.studentPostgres = postgres(connectionString, {
+    max: 1,
+    prepare: false,
+    ssl: "require",
+    connect_timeout: 10,
+    idle_timeout: 20,
+  });
+  return globalThis.studentPostgres;
+}
+
+function postgresStatement(text: string) {
+  let sql = text;
+  for (const [table, replacement] of Object.entries(POSTGRES_TABLES)) {
+    sql = sql.replace(new RegExp("\\b" + table + "\\b", "g"), replacement);
+  }
+  sql = sql
+    .replace(/datetime\('now','-1 hour'\)/g, "now() - interval '1 hour'")
+    .replace(/date\('now'\)/g, "CURRENT_DATE")
+    .replace(/strftime\('%Y-%m',(\w+\.)?created_at\)=strftime\('%Y-%m','now'\)/g,
+      (_match, prefix: string | undefined) => (prefix || "") + "created_at >= date_trunc('month', now())")
+    .replace(/\bAS\s+([A-Za-z]+[A-Z][A-Za-z0-9_]*)\b/g, 'AS "$1"');
+  let parameterIndex = 0;
+  return sql.replace(/\?/g, () => "$" + (++parameterIndex));
+}
+
+function postgresSession(executor: Sql | TransactionSql): DbSession {
+  return {
+    async query<T = Record<string, unknown>>(text: string, values: unknown[] = []): Promise<DbResult<T>> {
+      const result = await executor.unsafe(postgresStatement(text), values as never[]);
+      return { rows: result as unknown as T[], rowCount: result.count ?? result.length };
+    },
+  };
+}
+
+function sqliteSession(database: DatabaseSync): DbSession {
+  return {
+    async query<T = Record<string, unknown>>(text: string, values: unknown[] = []): Promise<DbResult<T>> {
+      const statement = database.prepare(text) as StatementSync;
+      const normalized = values.map((value) => value === true ? 1 : value === false ? 0 : value) as SQLInputValue[];
+      if (/^\s*(SELECT|WITH|PRAGMA)\b/i.test(text) || /\bRETURNING\b/i.test(text)) {
+        const rows = statement.all(...normalized) as T[];
+        return { rows, rowCount: rows.length };
+      }
+      const result = statement.run(...normalized);
+      return { rows: [], rowCount: Number(result.changes) };
+    },
+  };
+}
+
+function sqliteDb(session: DbSession): Db {
+  return {
+    ...session,
+    async transaction<T>(callback: (transaction: DbSession) => Promise<T>) {
+      const database = sqliteDatabase();
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await callback(session);
+        database.exec("COMMIT");
+        return result;
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+}
+
+export function db(userId?: string): Db {
+  const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  if (!connectionString) {
+    if (process.env.NODE_ENV === "production") throw new Error("Set DATABASE_URL to the Supabase transaction-pooler connection string.");
+    return sqliteDb(sqliteSession(sqliteDatabase()));
+  }
+
+  const sql = postgresDatabase();
+  const queryInTransaction = <T>(callback: (session: DbSession) => Promise<T>) => sql.begin(async (transaction) => {
+    if (userId) {
+      await transaction`set local role authenticated`;
+      await transaction`select set_config('request.jwt.claim.sub', ${userId}, true)`;
+    }
+    return callback(postgresSession(transaction));
+  });
+  const session: DbSession = {
+    async query<T = Record<string, unknown>>(text: string, values: unknown[] = []) {
+      if (userId) return queryInTransaction((transaction) => transaction.query<T>(text, values));
+      return postgresSession(sql).query<T>(text, values);
+    },
+  };
+  return {
+    ...session,
+    async transaction<T>(callback: (transaction: DbSession) => Promise<T>) {
+      return queryInTransaction(callback);
+    },
+  };
 }
