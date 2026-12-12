@@ -33,6 +33,8 @@ Gmail SMTP is useful for a small pilot, but Google applies account sending and a
 
 The signup endpoint rejects new production accounts if the selected mail transport is missing or incomplete. Resend's test sender is not suitable for student sign-ups to other students; it is limited to testing. Resend delivery to students requires a verified sender domain.
 
+For a closed pilot without email delivery, set `REQUIRE_EMAIL_VERIFICATION=false` in Vercel. New accounts will sign in immediately and remain marked unverified; accounts created during this bypass will need verification when you turn the requirement back on. Do not leave public signup open with this setting, because users do not have to prove control of the email address. Verification is required by default.
+
 ## 3. Set up Gemini (optional)
 
 1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey).
@@ -44,7 +46,7 @@ Gemini's free tier may use submitted prompts and files to improve Google's produ
 ## 4. Deploy from GitHub to Vercel
 
 1. In Vercel, import HridayGPS12/OS from GitHub and select the repository root.
-2. Add DATABASE_URL, APP_URL, the selected mail variables, and optionally GEMINI_API_KEY in **Project Settings → Environment Variables**. Set production variables; use a separate Supabase database for preview deployments if you enable previews.
+2. Add DATABASE_URL, APP_URL, the selected mail variables, `REQUIRE_EMAIL_VERIFICATION` (set to `false` only for a closed pilot), and optionally GEMINI_API_KEY in **Project Settings → Environment Variables**. Set production variables; use a separate Supabase database for preview deployments if you enable previews.
 3. Set ADMIN_EMAILS to your verified admin address. Keep the provided daily/monthly caps or reduce them before opening sign-up.
 4. Deploy. Copy the production .vercel.app address into APP_URL, redeploy, then create a test account and confirm the provider accepted the message and the verification link arrives.
 

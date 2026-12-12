@@ -4,6 +4,7 @@ import { createSession, currentUser, endSession, hashPassword, newId, verifyPass
 import { db } from "@/lib/db";
 import { consumeAuthRateLimit } from "@/lib/auth-rate-limit";
 import { emailDeliveryReady, sendVerificationEmail, verificationUrl } from "@/lib/verification-email";
+import { emailVerificationRequired } from "@/lib/auth-settings";
 import { isAdmin, quotaSnapshot } from "@/lib/usage";
 
 export async function GET() {
@@ -23,20 +24,25 @@ export async function POST(request: NextRequest) {
       if (!await consumeAuthRateLimit(request, "signup", Number(process.env.MAX_SIGNUPS_PER_HOUR_PER_IP || 50), 60 * 60 * 1000)) {
         return NextResponse.json({ error: "Too many account requests from this network. Please try again later." }, { status: 429 });
       }
-      if (!emailDeliveryReady()) return NextResponse.json({ error: "Email verification isn’t configured. Set Resend (RESEND_API_KEY) or SMTP (SMTP_HOST, SMTP_USER and SMTP_PASS), plus EMAIL_FROM and APP_URL, on the server." }, { status: 503 });
+      const requireEmailVerification = emailVerificationRequired();
+      if (requireEmailVerification && !emailDeliveryReady()) return NextResponse.json({ error: "Email verification isn’t configured. Set Resend (RESEND_API_KEY) or SMTP (SMTP_HOST, SMTP_USER and SMTP_PASS), plus EMAIL_FROM and APP_URL, on the server." }, { status: 503 });
       const safeName = String(name ?? "").trim().slice(0, 60);
       if (safeName.length < 2) return NextResponse.json({ error: "Add your name to create an account." }, { status: 400 });
       const database = db();
       const existing = await database.query<{ id: string }>("SELECT id FROM users WHERE email=?", [safeEmail]);
-      if (existing.rows[0]) return NextResponse.json({ verificationRequired: true, email: safeEmail, message: "If this address can be registered, a verification email will be sent." });
+      if (existing.rows[0]) return NextResponse.json({ error: "An account with this email already exists. Sign in instead." }, { status: 409 });
       const id = newId();
       const passwordHash = await hashPassword(password);
-      const token = randomBytes(32).toString("base64url");
+      const token = requireEmailVerification ? randomBytes(32).toString("base64url") : "";
       await database.transaction(async (transaction) => {
         await transaction.query("INSERT INTO users(id,name,email,password_hash) VALUES(?,?,?,?)", [id, safeName, safeEmail, passwordHash]);
-        await transaction.query("INSERT INTO email_verification_tokens(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)",
+        if (requireEmailVerification) await transaction.query("INSERT INTO email_verification_tokens(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)",
           [newId(), id, createHash("sha256").update(token).digest("hex"), Date.now() + 24 * 60 * 60 * 1000]);
       });
+      if (!requireEmailVerification) {
+        await createSession(id);
+        return NextResponse.json({ user: { id, name: safeName, email: safeEmail }, quota: await quotaSnapshot(id), isAdmin: isAdmin(safeEmail) });
+      }
       const url = verificationUrl(new URL(request.url).origin, token);
       try {
         const delivery = await sendVerificationEmail({ to: safeEmail, name: safeName, url });
@@ -55,7 +61,7 @@ export async function POST(request: NextRequest) {
       if (!record || !(await verifyPassword(password, record.password_hash))) {
         return NextResponse.json({ error: "Email or password is incorrect." }, { status: 401 });
       }
-      if (!record.email_verified_at) return NextResponse.json({ error: "Verify your email before signing in. You can request a fresh link below.", code: "EMAIL_NOT_VERIFIED", email: record.email }, { status: 403 });
+      if (emailVerificationRequired() && !record.email_verified_at) return NextResponse.json({ error: "Verify your email before signing in. You can request a fresh link below.", code: "EMAIL_NOT_VERIFIED", email: record.email }, { status: 403 });
       await createSession(record.id);
       return NextResponse.json({ user: { id: record.id, name: record.name, email: record.email }, quota: await quotaSnapshot(record.id), isAdmin: isAdmin(record.email) });
     }

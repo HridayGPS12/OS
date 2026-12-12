@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { db } from "@/lib/db";
+import { emailVerificationRequired } from "@/lib/auth-settings";
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = "student_os_session";
@@ -37,8 +38,9 @@ export async function currentUser() {
   const jar = await cookies();
   const token = jar.get(COOKIE)?.value;
   if (!token) return null;
+  const verifiedFilter = emailVerificationRequired() ? "AND u.email_verified_at IS NOT NULL" : "";
   const result = await db().query<{ id: string; name: string; email: string }>(`SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id=s.user_id
-    WHERE s.token_hash=? AND s.expires_at>? AND u.email_verified_at IS NOT NULL`, [hashSessionValue(token), Date.now()]);
+    WHERE s.token_hash=? AND s.expires_at>? ${verifiedFilter}`, [hashSessionValue(token), Date.now()]);
   return result.rows[0] ?? null;
 }
 
@@ -50,3 +52,4 @@ export async function endSession() {
 }
 
 export const newId = () => randomUUID();
+
