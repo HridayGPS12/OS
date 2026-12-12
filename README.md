@@ -86,4 +86,3 @@ For a local or single-machine deployment, run `pnpm build`, then `pnpm start` on
 - Gemini-generated educational content can be inaccurate; review answers before relying on them.
 - Do not upload sensitive personal or school data unless you are comfortable with the configured provider’s current data handling terms.
 - This starter is intended for local evaluation. Before serving younger students or deploying publicly, add the appropriate privacy review, regional consent requirements, robust abuse protection, and managed production infrastructure.
-

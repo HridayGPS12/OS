@@ -1,0 +1,14 @@
+{
+  "name": "Student OS — your academic home",
+  "short_name": "Student OS",
+  "description": "One platform. Every student's academic life.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0c0e15",
+  "theme_color": "#0c0e15",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
